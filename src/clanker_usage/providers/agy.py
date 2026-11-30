@@ -69,10 +69,16 @@ def identity(auth):
 
 
 def account(path=None):
-    """A one-way fingerprint of the Google account, by default from agy's own token file."""
+    """A one-way fingerprint of the Google account, by default from agy's own token file.
+
+    Since about 2026-10-23 agy keeps the account's email instead of its id token. A token file with
+    neither names no account: the refresh token changes when it rotates, and a fingerprint of it would
+    show the same login as a second account, so such a file is a failed read.
+    """
     auth = read_auth(path)
-    # Since about 2026-10-23 agy keeps the account's email instead of its id token.
-    return google.account_id(auth.get("id_token"), auth.get("id_token_email"), identity(auth)[1])
+    if not auth.get("id_token") and not auth.get("id_token_email"):
+        raise RuntimeError(f"No id token or email in {path or token_file()}, so the Antigravity account is unknown")
+    return google.account_id(auth.get("id_token"), auth.get("id_token_email"))
 
 
 def client_candidates():

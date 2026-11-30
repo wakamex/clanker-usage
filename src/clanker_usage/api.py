@@ -23,16 +23,7 @@ CREDENTIAL_FILES = {
 }
 
 
-def _agy_account(path):
-    # agy's own cache falls back to a fingerprint of the refresh token, which changes when the token
-    # rotates and so names no stable account; here that is not knowing.
-    auth = agy.read_auth(path)
-    if not auth.get("id_token") and not auth.get("id_token_email"):
-        raise RuntimeError(f"no id token or email in {path}, only a refresh token")
-    return agy.account(path)
-
-
-ACCOUNT_READERS = {"claude": claude.account, "codex": codex.account, "agy": _agy_account}
+ACCOUNT_READERS = {"claude": claude.account, "codex": codex.account, "agy": agy.account}
 
 
 def read(provider, account):

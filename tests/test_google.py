@@ -77,6 +77,11 @@ class AgyTests(Home):
             self._ids = ids
         self.assertEqual(len(set(self._ids)), 1)
 
+    def test_a_token_without_id_token_or_email_names_no_account(self):
+        cache.write_json(agy.token_file(), {"auth_method": "oauth", "token": {"access_token": "a", "refresh_token": "r"}})
+        with self.assertRaisesRegex(RuntimeError, "account is unknown"):
+            agy.account()
+
     def test_a_fresh_token_is_used_without_renewal(self):
         self.write_auth("access-1", "refresh-1", "2099-01-01T00:00:00Z")
         with patch.object(agy.oauth, "google_refresh", side_effect=AssertionError("renewed")):
