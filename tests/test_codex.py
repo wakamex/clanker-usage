@@ -59,6 +59,18 @@ class CodexTests(Home):
         self.assertEqual([(w["name"], w["scope"]) for w in body["windows"]],
                          [("5-hour", None), ("weekly", None), ("code review", "code review")])
         self.assertEqual(body["details"]["credits"]["balance"], "10")
+        self.assertEqual(body["balance"], [{"currency": "credits", "amount": 10.0}])
+
+    def test_the_credit_balance(self):
+        self.assertIsNone(codex.normalize(APP_SERVER)["balance"])
+        payload = copy.deepcopy(APP_SERVER)
+        payload["result"]["rateLimits"]["credits"] = {"hasCredits": True, "unlimited": False, "balance": "56900.2141090000"}
+        self.assertEqual(codex.normalize(payload)["balance"], [{"currency": "credits", "amount": 56900.214109}])
+        payload["result"]["rateLimits"]["credits"]["unlimited"] = True
+        self.assertIsNone(codex.normalize(payload)["balance"])
+        payload["result"]["rateLimits"]["credits"].update(unlimited=False, balance="lots")
+        with self.assertRaises(ValueError):
+            codex.normalize(payload)
 
     def test_invalid_windows(self):
         for change in (lambda p: p["result"].pop("rateLimits"),

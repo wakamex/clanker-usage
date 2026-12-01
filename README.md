@@ -75,7 +75,7 @@ clanker-usage check               # check every provider
 | `status` | `live` (fetched now), `cached` (reused under `--max-age`), `stale` (the fetch failed and this is the last cached document) or `unavailable` |
 | `error` | why the fetch failed, for `stale` and `unavailable`; it never contains a credential or response body |
 | `retrieved_at` | when the provider returned this data, in ISO 8601 UTC |
-| `balance` | for an account billed from a balance, one entry per currency with its `currency` and `amount`, which goes below zero when usage outruns the balance; null for accounts with quota windows |
+| `balance` | for an account billed from a balance, one entry per currency with its `currency` and `amount`, which goes below zero when usage outruns the balance; for an account with quota windows, the balance it draws on once a window is full, such as Codex credits, else null |
 | `windows` | each quota window: `name`, length in `seconds` (null when the window is not a fixed length), `scope` (the models it covers, or null for the whole account), `used_pct` from 0 to 100, as exact as the provider allows, and `resets_at` in ISO 8601 UTC or null |
 | `details` | what only this provider reports |
 
@@ -155,7 +155,7 @@ To see several accounts in `clanker-usage`, add each extra config directory once
 
 Sign in with Codex. The tool asks Codex itself: it starts `codex app-server` and reads `account/rateLimits/read` over its JSON-RPC protocol, so Codex handles its own login and token renewal. When Codex is not installed or does not answer, the tool reads the token Codex saved in `$CODEX_HOME/auth.json` (`~/.codex` by default) and calls the usage API directly; it never renews that token, and rereads it once if Codex renewed it during the request. The account id is a fingerprint of Codex's ChatGPT account id.
 
-Codex's own limits are the `5-hour` and `weekly` windows. Each additional limit, such as one for a single model, adds its windows with the limit's name as their `scope`, and the API's code review limit appears as a `code review` window. `details` keeps the credits balance when the account has credits.
+Codex's own limits are the `5-hour` and `weekly` windows. Each additional limit, such as one for a single model, adds its windows with the limit's name as their `scope`, and the API's code review limit appears as a `code review` window. An account with credits, which Codex draws on once a plan window is full, has them as its `balance` in currency `credits`, and `details.credits` keeps Codex's own record of them; unlimited credits have no amount, so their `balance` is null.
 
 ## Cursor
 
