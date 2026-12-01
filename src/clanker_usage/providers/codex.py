@@ -227,7 +227,7 @@ def normalize(payload):
             windows += _app_server_windows(snapshot, snapshot.get("limitName") or limit_id)
         details = {"source": "app-server"}
         credits = aggregate.get("credits")
-        if credits and credits.get("hasCredits"):
+        if isinstance(credits, dict) and credits.get("hasCredits"):
             details["credits"] = credits
         plan = result.get("planType") or aggregate.get("planType") or payload.get("plan_type")
         return {"plan": plan, "windows": windows, "balance": _balance(credits, "hasCredits"), "details": details}
@@ -241,7 +241,7 @@ def normalize(payload):
                 for entry in _api_windows(usage.get("code_review_rate_limit"))[:1]]
     details = {"source": "api"}
     credits = usage.get("credits")
-    if credits and credits.get("has_credits"):
+    if isinstance(credits, dict) and credits.get("has_credits"):
         details["credits"] = credits
     return {"plan": usage.get("plan_type") or payload.get("plan_type"), "windows": windows,
             "balance": _balance(credits, "has_credits"), "details": details}
@@ -254,10 +254,11 @@ def _balance(credits, has_key):
     """
     if not isinstance(credits, dict) or not credits.get(has_key) or credits.get("unlimited"):
         return None
+    raw = credits.get("balance")
     try:
-        amount = float(credits.get("balance"))
+        amount = None if isinstance(raw, bool) else float(raw)
     except (TypeError, ValueError):
-        raise ValueError("Invalid Codex credits: balance must be a number") from None
-    if not math.isfinite(amount):
+        amount = None
+    if amount is None or not math.isfinite(amount):
         raise ValueError("Invalid Codex credits: balance must be a number")
     return [{"currency": "credits", "amount": amount}]

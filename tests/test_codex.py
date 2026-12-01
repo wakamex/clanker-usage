@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 from unittest.mock import patch
 
-from clanker_usage import cache, http, shapes
+from clanker_usage import cache, cli, http, shapes
 from clanker_usage.providers import codex
 from test_zcode import Home
 
@@ -68,9 +68,42 @@ class CodexTests(Home):
         self.assertEqual(codex.normalize(payload)["balance"], [{"currency": "credits", "amount": 56900.214109}])
         payload["result"]["rateLimits"]["credits"]["unlimited"] = True
         self.assertIsNone(codex.normalize(payload)["balance"])
-        payload["result"]["rateLimits"]["credits"].update(unlimited=False, balance="lots")
+        for invalid in ("lots", True, False, None, "", "nan", "inf", "1e400", [1]):
+            payload["result"]["rateLimits"]["credits"].update(unlimited=False, balance=invalid)
+            with self.subTest(balance=invalid), self.assertRaises(ValueError):
+                codex.normalize(payload)
+        for valid, amount in (("0", 0.0), ("-3.5", -3.5), (10.5, 10.5)):
+            payload["result"]["rateLimits"]["credits"]["balance"] = valid
+            self.assertEqual(codex.normalize(payload)["balance"], [{"currency": "credits", "amount": amount}])
+
+    def test_the_api_credit_balance(self):
+        for credits, balance in (({"has_credits": False, "unlimited": False, "balance": "10"}, None),
+                                 ({"has_credits": True, "unlimited": True, "balance": None}, None), (None, None)):
+            payload = copy.deepcopy(API)
+            payload["usage"]["credits"] = credits
+            self.assertEqual(codex.normalize(payload)["balance"], balance)
+        payload["usage"]["credits"] = {"has_credits": True, "unlimited": False, "balance": "many"}
         with self.assertRaises(ValueError):
             codex.normalize(payload)
+
+    def test_credits_that_are_not_an_object_are_ignored(self):
+        for credits in ("10", [1], 5):
+            app, api = copy.deepcopy(APP_SERVER), copy.deepcopy(API)
+            app["result"]["rateLimits"]["credits"] = api["usage"]["credits"] = credits
+            for payload in (app, api):
+                body = codex.normalize(payload)
+                self.assertIsNone(body["balance"])
+                self.assertNotIn("credits", body["details"])
+
+    def test_a_balance_shows_before_the_windows(self):
+        payload = copy.deepcopy(APP_SERVER)
+        payload["result"]["rateLimits"]["credits"] = {"hasCredits": True, "unlimited": False, "balance": "56900.2141"}
+        record = cli.document(codex, "acct", "live", codex.normalize(payload), retrieved_at="2026-12-01T00:00:00+00:00")
+        lines = cli.render(codex, record).splitlines()
+        self.assertEqual(lines[1:3], ["  balance: 56900.21 credits", "  5-hour: 12% used, resets " + lines[2].split("resets ")[1]])
+        self.assertTrue(cli.statusline(codex, record).startswith("Codex plus · 56900.21 credits · 5-hour 12%"))
+        rows = cli.table([(codex, record)]).splitlines()[1:]
+        self.assertEqual([row.split()[3:5] for row in rows[:2]], [["balance", "56900.21"], ["5-hour", "12%"]])
 
     def test_invalid_windows(self):
         for change in (lambda p: p["result"].pop("rateLimits"),
