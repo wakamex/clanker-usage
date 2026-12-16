@@ -117,6 +117,115 @@ class AgyTests(Home):
             self.assertEqual(agy.access_token(), "new")
         self.assertEqual([call.args[1] for call in refresh.call_args_list], ["a", "b"])
 
+    def windows_credential(self, auth):
+        """Stand in for Windows Credential Manager holding agy's login, as agy 1.5.31 writes it."""
+        store = {agy.CREDENTIALS[0]: ("antigravity-unified", json.dumps(auth).encode())}
+        for change in (patch.object(agy.wincred, "AVAILABLE", True),
+                       patch.object(agy.wincred, "read", side_effect=store.get),
+                       patch.object(agy.wincred, "write", side_effect=lambda target, user, secret: store.update({target: (user, secret)}))):
+            change.start()
+            self.addCleanup(change.stop)
+        return store
+
+    def test_the_windows_credential_is_read_before_the_token_file(self):
+        self.write_auth("file-access", "refresh-1", "2099-01-01T00:00:00Z")
+        self.windows_credential({"auth_method": "consumer", "unified": True, "id_token_email": "someone@example.com",
+                                 "token": {"access_token": "credential-access", "refresh_token": "refresh-2",
+                                           "token_type": "Bearer", "expiry": "2099-01-01T00:00:00-05:00"}})
+        self.assertEqual(agy.access_token(), "credential-access")
+        self.assertEqual(agy.account(), google.account_id(None, "someone@example.com"))
+        self.assertEqual(agy.account(agy.token_file()), google.account_id(None, "someone@example.com"))
+
+    def test_a_renewed_windows_credential_is_saved_back_to_it(self):
+        store = self.windows_credential({"auth_method": "consumer", "id_token_email": "someone@example.com",
+                                         "token": {"access_token": "old", "refresh_token": "refresh-1", "expiry": "2000-01-01T00:00:00Z"}})
+        with patch.object(agy, "client_candidates", return_value=[("client", "secret")]), \
+                patch.object(agy.oauth, "google_refresh", return_value={"access_token": "new", "expires_in": 3600}):
+            self.assertEqual(agy.access_token(), "new")
+        user, secret = store[agy.CREDENTIALS[0]]
+        saved = json.loads(secret)
+        self.assertEqual((user, saved["token"]["access_token"], saved["token"]["refresh_token"], saved["id_token_email"]),
+                         ("antigravity-unified", "new", "refresh-1", "someone@example.com"))
+        self.assertFalse(agy.token_file().exists())
+
+    def test_without_a_windows_credential_the_token_file_is_used(self):
+        self.write_auth("file-access", "refresh-1", "2099-01-01T00:00:00Z")
+        store = self.windows_credential({})
+        del store[agy.CREDENTIALS[0]]
+        self.assertEqual(agy.access_token(), "file-access")
+
+    def test_a_login_from_before_agy_1_5_is_read_from_its_older_credential(self):
+        store = self.windows_credential({})
+        del store[agy.CREDENTIALS[0]]
+        login = {"auth_method": "consumer", "id_token_email": "someone@example.com",
+                 "token": {"access_token": "old", "refresh_token": "refresh-1", "expiry": "2000-01-01T00:00:00Z"}}
+        store["gemini:antigravity"] = ("antigravity", json.dumps(login).encode())
+        with patch.object(agy, "client_candidates", return_value=[("client", "secret")]), \
+                patch.object(agy.oauth, "google_refresh", return_value={"access_token": "new", "expires_in": 3600}):
+            self.assertEqual(agy.access_token(), "new")
+        user, secret = store["gemini:antigravity"]
+        self.assertEqual((user, json.loads(secret)["token"]["access_token"]), ("antigravity", "new"))
+        self.assertNotIn(agy.CREDENTIALS[0], store)
+
+    def test_the_unified_credential_is_read_before_the_older_one(self):
+        store = self.windows_credential({"token": {"access_token": "unified", "expiry": "2099-01-01T00:00:00Z"}})
+        store["gemini:antigravity"] = ("antigravity", json.dumps({"token": {"access_token": "older", "expiry": "2099-01-01T00:00:00Z"}}).encode())
+        self.assertEqual(agy.access_token(), "unified")
+
+    def test_a_signed_out_windows_login_names_both_places(self):
+        store = self.windows_credential({})
+        del store[agy.CREDENTIALS[0]]
+        with self.assertRaisesRegex(RuntimeError, "not signed in: no login in the Windows credential gemini:antigravity-unified or the Windows credential gemini:antigravity or "):
+            agy.access_token()
+
+    def quota_request_headers(self, auth):
+        calls = []
+
+        def request(url, headers, payload):
+            calls.append((url.rsplit(":", 1)[1], headers))
+            return {"cloudaicompanionProject": "aicode-consumers"} if url.endswith("loadCodeAssist") else {"groups": []}
+
+        with patch.object(agy, "login", return_value=("access", auth)), patch.object(http, "request_json", side_effect=request):
+            agy.fetch()
+        self.assertEqual([method for method, _ in calls], ["loadCodeAssist", "retrieveUserQuotaSummary"])
+        for _, headers in calls:
+            self.assertEqual(headers["Authorization"], "Bearer access")
+            self.assertTrue(headers["User-Agent"].startswith("antigravity/cli/"))
+        return [headers for _, headers in calls]
+
+    def test_consumer_quota_requests_name_the_consumer_account_track(self):
+        for headers in self.quota_request_headers({"auth_method": "consumer"}):
+            self.assertEqual(headers["X-Aicode-Account-Track"], "consumer")
+
+    def test_other_logins_name_no_account_track(self):
+        for auth in ({}, {"auth_method": "workspace"}):
+            for headers in self.quota_request_headers(auth):
+                self.assertNotIn("X-Aicode-Account-Track", headers)
+
+    def test_a_credential_agy_renewed_meanwhile_is_kept(self):
+        store = self.windows_credential({"auth_method": "consumer", "id_token_email": "someone@example.com",
+                                         "token": {"access_token": "old", "refresh_token": "refresh-1", "expiry": "2000-01-01T00:00:00Z"}})
+        agy_login = {"auth_method": "consumer", "id_token_email": "someone@example.com",
+                     "token": {"access_token": "agy-renewed", "refresh_token": "refresh-2", "expiry": "2099-01-01T00:00:00Z"}}
+
+        def renew(*args):
+            store[agy.CREDENTIALS[0]] = ("antigravity-unified", json.dumps(agy_login).encode())
+            return {"access_token": "ours", "expires_in": 3600}
+
+        with patch.object(agy, "client_candidates", return_value=[("client", "secret")]), \
+                patch.object(agy.oauth, "google_refresh", side_effect=renew):
+            self.assertEqual(agy.access_token(), "agy-renewed")
+        self.assertEqual(json.loads(store[agy.CREDENTIALS[0]][1]), agy_login)
+
+    def test_a_credential_without_a_user_name_is_saved_under_agys(self):
+        store = self.windows_credential({"auth_method": "consumer", "id_token_email": "someone@example.com",
+                                         "token": {"access_token": "old", "refresh_token": "refresh-1", "expiry": "2000-01-01T00:00:00Z"}})
+        store[agy.CREDENTIALS[0]] = (None, store[agy.CREDENTIALS[0]][1])
+        with patch.object(agy, "client_candidates", return_value=[("client", "secret")]), \
+                patch.object(agy.oauth, "google_refresh", return_value={"access_token": "new", "expires_in": 3600}):
+            self.assertEqual(agy.access_token(), "new")
+        self.assertEqual(store[agy.CREDENTIALS[0]][0], "antigravity-unified")
+
     def test_requests_carry_the_installed_agy_version(self):
         with patch.object(agy, "agy_binary", return_value=None):
             self.assertTrue(agy.user_agent().startswith("antigravity/cli/1.4.0 "))

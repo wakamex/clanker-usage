@@ -26,10 +26,8 @@ def account_id(id_token, email=None, fallback=None):
     return hashlib.sha256(source.encode()).hexdigest()[:16]
 
 
-def code_assist(base_url, method, payload, access_token, user_agent=None):
-    headers = {"Authorization": "Bearer " + access_token}
-    if user_agent:
-        headers["User-Agent"] = user_agent
+def code_assist(base_url, method, payload, access_token, headers=None):
+    headers = {**(headers or {}), "Authorization": "Bearer " + access_token}
     result = http.request_json(f"{base_url}:{method}", headers, payload)
     if not isinstance(result, dict):
         raise ValueError(f"Code Assist {method} returned an unexpected response")
