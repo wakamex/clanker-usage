@@ -200,7 +200,11 @@ def _reset(value):
 
 
 def normalize(payload):
-    """The session and weekly windows, with model-scoped weekly limits scoped to their model."""
+    """The session and weekly windows, with model-scoped weekly limits scoped to their model.
+
+    A limit's percent is rounded up to a whole number; percent_precise, when Claude sends it, is the
+    same share unrounded, such as 32.6 for 33.
+    """
     usage = payload.get("usage") if isinstance(payload, dict) else None
     limits = usage.get("limits") if isinstance(usage, dict) else None
     if not isinstance(limits, list):
@@ -223,7 +227,8 @@ def normalize(payload):
             scope = scope.strip()
         name, seconds = KINDS.get(kind, (kind, None))
         windows.append({"name": name, "seconds": seconds, "scope": scope,
-                        "used_pct": _percent(entry["percent"]), "resets_at": _reset(entry.get("resets_at"))})
+                        "used_pct": _percent(entry["percent"] if entry.get("percent_precise") is None else entry["percent_precise"]),
+                        "resets_at": _reset(entry.get("resets_at"))})
     extra = usage.get("extra_usage")
     details = {"extra_usage": extra} if isinstance(extra, dict) and extra.get("is_enabled") else {}
     return {"plan": payload.get("plan"), "windows": windows, "details": details}

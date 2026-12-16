@@ -38,6 +38,14 @@ class ClaudeTests(ClaudeHome):
             ("5-hour", 18000, None, 22), ("weekly", 604800, None, 42), ("weekly", 604800, "Fable", 0)])
         self.assertEqual(body["details"], {})
 
+    def test_the_unrounded_percent_is_used_when_sent(self):
+        payload = copy.deepcopy(PAYLOAD)
+        payload["usage"]["limits"][1].update(percent=33, percent_precise=32.6, scope_key=None)
+        self.assertEqual([w["used_pct"] for w in claude.normalize(payload)["windows"]], [22, 32.6, 0])
+        payload["usage"]["limits"][1]["percent_precise"] = 100.5
+        with self.assertRaises(ValueError):
+            claude.normalize(payload)
+
     def test_invalid_limits(self):
         for change in (lambda p: p["usage"].update(limits={}), lambda p: p["usage"]["limits"][0].update(percent=101),
                        lambda p: p["usage"]["limits"][0].update(resets_at="2026-10-19T05:00:00"),
