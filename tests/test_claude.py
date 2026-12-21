@@ -67,6 +67,26 @@ class ClaudeTests(ClaudeHome):
             self.assertEqual(claude.credentials_file(), other / ".credentials.json")
             self.assertEqual(claude.account(), first)
 
+    def renewal_rejected(self, body):
+        """claude.fetch() with an expired token, when the token endpoint answers HTTP 400 with body."""
+        import urllib.error
+        self.sign_in(expires=0)
+        rejection = urllib.error.HTTPError(claude.TOKEN_URL, 400, "Bad Request", {}, io.BytesIO(body))
+        with patch.object(http._opener, "open", side_effect=rejection):
+            with self.assertRaises(RuntimeError) as caught:
+                claude.fetch()
+        return str(caught.exception)
+
+    def test_an_expired_refresh_token_asks_for_a_new_login(self):
+        message = self.renewal_rejected(b'{"error": "invalid_grant", "error_description": "Refresh token expired"}')
+        self.assertIn("has expired; run /login in Claude Code with this config directory", message)
+        self.assertIn(str(claude.config_dir()), message)
+        self.assertNotIn("Refresh token expired", message)
+
+    def test_another_renewal_failure_keeps_the_general_message(self):
+        for body in (b'{"error": "server_error"}', b"<html>busy</html>", b'{"error": "Not A Code!"}'):
+            self.assertEqual(self.renewal_rejected(body), "Token renewal failed (HTTP 400); open Claude Code to renew it")
+
     def test_an_expired_token_is_renewed_and_the_rotated_refresh_token_saved(self):
         self.sign_in(expires=0)
         with patch.object(claude.http, "request_json", side_effect=[

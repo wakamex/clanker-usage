@@ -1,6 +1,7 @@
 """Authenticated JSON requests that never follow redirects and never echo secrets."""
 
 import json
+import re
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -19,11 +20,27 @@ _opener = urllib.request.build_opener(_NoRedirect)
 
 
 class StatusError(RuntimeError):
-    """An HTTP error status, kept as .code so a caller can retry after renewing a token."""
+    """An HTTP error status, kept as .code so a caller can retry after renewing a token.
 
-    def __init__(self, message, code):
+    .error is the OAuth error code of the response, such as invalid_grant, when it has one.
+    """
+
+    def __init__(self, message, code, error=None):
         super().__init__(message)
         self.code = code
+        self.error = error
+
+
+def oauth_error(exc):
+    """The standard OAuth error code in an error response, such as invalid_grant, or None.
+
+    Only a short lowercase code is kept, never the rest of the body.
+    """
+    try:
+        error = json.loads(exc.read(4096)).get("error")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return error if isinstance(error, str) and re.fullmatch(r"[a-z_]{1,40}", error) else None
 
 
 def user_agent():
@@ -57,7 +74,7 @@ def request_json(url, headers, body=None, form=None, timeout=15):
         if exc.code in (401, 403):
             raise StatusError(f"Credential rejected (HTTP {exc.code}); sign in again with the provider's own client",
                               exc.code) from None
-        raise StatusError(f"Usage request failed (HTTP {exc.code})", exc.code) from None
+        raise StatusError(f"Usage request failed (HTTP {exc.code})", exc.code, oauth_error(exc)) from None
     except (urllib.error.URLError, TimeoutError):
         raise RuntimeError("Could not connect to the usage API") from None
     if len(raw) > LIMIT:

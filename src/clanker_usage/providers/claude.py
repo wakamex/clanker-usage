@@ -128,6 +128,9 @@ def refresh(credentials):
         latest = files.read_json(credentials_file())
         if exc.code in (400, 401) and latest and identity(latest) != expected:
             return latest
+        if exc.error == "invalid_grant":
+            raise RuntimeError(f"The Claude login in {config_dir()} has expired; run /login in Claude Code "
+                               "with this config directory") from None
         raise RuntimeError(f"Token renewal failed (HTTP {exc.code}); open Claude Code to renew it") from None
     login = dict(credentials.get("claudeAiOauth") or {})
     login["accessToken"] = result["access_token"]
