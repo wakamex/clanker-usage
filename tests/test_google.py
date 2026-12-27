@@ -50,6 +50,11 @@ class AgyTests(Home):
             ("weekly", "Gemini", 604800, 25.0), ("5-hour", "Gemini", 18000, 0.0), ("weekly", "Claude and GPT", 604800, 50.0)])
         self.assertEqual(body["windows"][0]["resets_at"], "2026-10-25T00:00:00+00:00")
 
+    def test_a_full_bucket_reported_slightly_over_full_counts_as_full(self):
+        payload = copy.deepcopy(AGY)
+        payload["summary"]["groups"][0]["buckets"][1]["remainingFraction"] = 1.0013611
+        self.assertEqual(agy.normalize(payload)["windows"][1]["used_pct"], 0.0)
+
     def test_invalid_and_disabled_buckets(self):
         for change in (lambda p: p["summary"].update(groups={}), lambda p: p["summary"]["groups"][0].update(buckets=None),
                        lambda p: p["summary"]["groups"][0]["buckets"][0].update(remainingFraction=1.5),

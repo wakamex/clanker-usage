@@ -55,9 +55,10 @@ def plan(load):
 
 
 def fraction(value):
-    if isinstance(value, bool) or not isinstance(value, int | float) or not 0 <= value <= 1:
+    """A remaining fraction from 0 to 1. Google can report a full bucket as slightly over 1."""
+    if isinstance(value, bool) or not isinstance(value, int | float) or not 0 <= value <= 1.01:
         raise ValueError("Invalid quota response: remaining fraction must be between 0 and 1")
-    return value
+    return min(value, 1)
 
 
 def iso(value):
